@@ -351,7 +351,6 @@ def normalize_company(c):
     c["routes"] = [fix(r) for r in c.get("routes", [])]
     for p in c.get("planes", []):
         p["route"] = fix(p.get("route"))
-    c.pop("funds", None)
     return c
 
 

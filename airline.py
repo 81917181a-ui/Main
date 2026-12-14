@@ -46,15 +46,15 @@ class GameError(Exception):
 # 機材 (座席数, 航続距離km, 巡航速度km/h, 価格pt, 必要滑走路m)
 # ------------------------------------------
 PLANES = {
-    "ATR 72-600":       {"seats": 70,  "range": 1500,  "speed": 510, "price": 3000,  "runway": 1200},
-    "Boeing 737-800":   {"seats": 165, "range": 5400,  "speed": 840, "price": 12000, "runway": 2000},
-    "Boeing 767-300ER": {"seats": 270, "range": 11000, "speed": 850, "price": 20000, "runway": 2300},
-    "Boeing 787-8":     {"seats": 240, "range": 13600, "speed": 900, "price": 28000, "runway": 2400},
-    "Boeing 787-9":     {"seats": 290, "range": 14000, "speed": 900, "price": 35000, "runway": 2500},
-    "Airbus A350-900":  {"seats": 300, "range": 15000, "speed": 910, "price": 42000, "runway": 2500},
-    "Boeing 777-300ER": {"seats": 370, "range": 13600, "speed": 900, "price": 45000, "runway": 2800},
-    "Airbus A350-1000": {"seats": 350, "range": 16000, "speed": 910, "price": 52000, "runway": 2800},
-    "Airbus A380-800":  {"seats": 520, "range": 15000, "speed": 900, "price": 80000, "runway": 3000},
+    "ATR 72-600":       {"seats": 70,  "range": 1500,  "speed": 510, "price": 500,  "runway": 1200},
+    "Boeing 737-800":   {"seats": 165, "range": 5400,  "speed": 840, "price": 2000, "runway": 2000},
+    "Boeing 767-300ER": {"seats": 270, "range": 11000, "speed": 850, "price": 3500, "runway": 2300},
+    "Boeing 787-8":     {"seats": 240, "range": 13600, "speed": 900, "price": 5000, "runway": 2400},
+    "Boeing 787-9":     {"seats": 290, "range": 14000, "speed": 900, "price": 6200, "runway": 2500},
+    "Airbus A350-900":  {"seats": 300, "range": 15000, "speed": 910, "price": 7300, "runway": 2500},
+    "Boeing 777-300ER": {"seats": 370, "range": 13600, "speed": 900, "price": 8000, "runway": 2800},
+    "Airbus A350-1000": {"seats": 350, "range": 16000, "speed": 910, "price": 9200, "runway": 2800},
+    "Airbus A380-800":  {"seats": 520, "range": 15000, "speed": 900, "price": 50000, "runway": 3000},
 }
 
 # A380 は空港設備（駐機場・誘導路・搭乗橋など）の都合で、次の空港にのみ就航できる
@@ -234,6 +234,14 @@ def fly_check(model: str, route: str):
     return None
 
 
+def fill_rate(model: str, demand: float, a380_supply: float, other_supply: float) -> float:
+    """搭乗率。A380 は同じ路線の他機材より優先して旅客を獲得する（他機材は A380 が取った残りを分け合う）"""
+    if model == A380_MODEL:
+        return min(0.95, max(0.05, demand / max(a380_supply, 1)))
+    remaining = demand - min(demand, 0.95 * a380_supply)
+    return min(0.95, max(0.05, remaining / max(other_supply, 1)))
+
+
 def new_company(owner: int, name: str, hub: str) -> dict:
     now = int(time.time())
     return {
@@ -255,8 +263,8 @@ def new_company(owner: int, name: str, hub: str) -> dict:
 
 
 def compute_supply(companies: list) -> dict:
-    """路線ごとの全社合計座席数(片道1日あたり)を求める"""
-    supply = defaultdict(float)
+    """路線ごとの全社合計座席数(片道1日あたり)を [A380, それ以外] で求める"""
+    supply = defaultdict(lambda: [0.0, 0.0])
     for c in companies:
         for p in c["planes"]:
             route = p.get("route")
@@ -264,7 +272,8 @@ def compute_supply(companies: list) -> dict:
                 continue
             d = route_dist(route)
             trips_per_day = 24 / cycle_hours(p["model"], d)
-            supply[route_key(*split_route(route))] += PLANES[p["model"]]["seats"] * trips_per_day
+            idx = 0 if p["model"] == A380_MODEL else 1
+            supply[route_key(*split_route(route))][idx] += PLANES[p["model"]]["seats"] * trips_per_day
     return supply
 
 
@@ -287,8 +296,8 @@ def settle_company(c: dict, supply: dict, now: int) -> dict:
             last = now - MAX_CATCHUP
         trips = int((now - last) // cycle)
         if trips > 0:
-            sup = max(supply.get(route_key(a, b), 0), 1)
-            fill = min(0.95, max(0.05, market_demand(a, b) / sup))
+            sa, so = supply.get(route_key(a, b), (0.0, 0.0))
+            fill = fill_rate(p["model"], market_demand(a, b), sa, so)
             revenue += int(trips * 2 * spec["seats"] * fill * fare(d))
             last += trips * cycle
         p["last_settled"] = int(last)
@@ -674,11 +683,15 @@ def estimate_daily_net(c: dict, p: dict) -> int:
     spec = PLANES[p["model"]]
     d = distance_km(a, b)
     trips = 24 / cycle_hours(p["model"], d)
-    own_supply = sum(
-        PLANES[q["model"]]["seats"] * 24 / cycle_hours(q["model"], d)
-        for q in c["planes"] if q.get("route") == route
-    )
-    fill = min(0.95, max(0.05, market_demand(a, b) / max(own_supply, 1)))
+    sa = so = 0.0
+    for q in c["planes"]:
+        if q.get("route") == route:
+            seats = PLANES[q["model"]]["seats"] * 24 / cycle_hours(q["model"], d)
+            if q["model"] == A380_MODEL:
+                sa += seats
+            else:
+                so += seats
+    fill = fill_rate(p["model"], market_demand(a, b), sa, so)
     return int(trips * 2 * spec["seats"] * fill * fare(d) * (1 - TAX_RATE))
 
 
@@ -944,6 +957,40 @@ class AmountModal(discord.ui.Modal):
 # ------------------------------------------
 # /airline パネル
 # ------------------------------------------
+async def open_sell_menu(interaction: discord.Interaction, owner_id: int, after=None):
+    """機体売却メニュー（選択 -> 確認 -> 売却）。/airline と /planes の両方から使う"""
+    c = await get_company(owner_id)
+    if c is None or not c["planes"]:
+        await reply(interaction, "保有機体がありません。")
+        return
+    options = [
+        discord.SelectOption(
+            label=f"#{p['id']} {p['model']}",
+            description=f"売却額 {fmt(PLANES[p['model']]['price'] * SELL_RATE)} pt / {p['route'] or '未割当'}",
+            value=str(p["id"]),
+        )
+        for p in c["planes"]
+    ]
+
+    async def pick(value):
+        plane_id = int(value)
+        plane = find_plane(await get_company(owner_id), plane_id)
+        sale = int(PLANES[plane["model"]]["price"] * SELL_RATE)
+
+        async def action():
+            return await sell_plane(owner_id, plane_id)
+
+        return (
+            f"#{plane_id} {plane['model']} を {fmt(sale)} pt で売却します。よろしいですか。",
+            ConfirmView(owner_id, action, after=after),
+        )
+
+    await interaction.response.send_message(
+        f"売却する機体を選択してください（購入価格の {int(SELL_RATE * 100)}% で売却）。",
+        view=PickView(owner_id, "機体を選択", options, pick), ephemeral=True,
+    )
+
+
 class CreateView(OwnerView):
     def __init__(self, owner_id: int, origin: discord.Interaction):
         super().__init__(owner_id, timeout=600)
@@ -1102,26 +1149,7 @@ class AirlinePanel(OwnerView):
         )
 
     async def act_sell(self, interaction: discord.Interaction):
-        c = await self._fresh()
-        if not c["planes"]:
-            await reply(interaction, "保有機体がありません。")
-            return
-        options = [
-            discord.SelectOption(
-                label=f"#{p['id']} {p['model']}",
-                description=f"売却額 {fmt(PLANES[p['model']]['price'] * SELL_RATE)} pt",
-                value=str(p["id"]),
-            )
-            for p in c["planes"]
-        ]
-
-        async def callback(value):
-            return await sell_plane(self.owner_id, int(value))
-
-        await interaction.response.send_message(
-            f"売却する機体を選択してください（購入価格の {int(SELL_RATE * 100)}% で売却）。",
-            view=PickView(self.owner_id, "機体を選択", options, callback, after=self.refresh), ephemeral=True,
-        )
+        await open_sell_menu(interaction, self.owner_id, after=self.refresh)
 
     async def act_borrow(self, interaction: discord.Interaction):
         await interaction.response.send_modal(AmountModal(self, "借入", borrow))
@@ -1169,7 +1197,7 @@ def planes_embed(c: dict, balance: int) -> discord.Embed:
     a380_names = "・".join(AIRPORTS[code][0] for code in ("HND", "NRT", "CTS", "FUK", "OKA", "SDJ"))
     shop_lines = []
     for name, s in PLANES.items():
-        limit = f"就航可: {a380_names}のみ" if name == A380_MODEL else f"必要滑走路 {fmt(s['runway'])}m"
+        limit = f"就航可: {a380_names}のみ（同路線で他機材より旅客を優先）" if name == A380_MODEL else f"必要滑走路 {fmt(s['runway'])}m"
         shop_lines.append(
             f"{name}  {fmt(s['price'])} pt  {s['seats']}席  航続{fmt(s['range'])}km  {limit}"
         )

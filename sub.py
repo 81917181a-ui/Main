@@ -657,25 +657,6 @@ def setup_points_commands(bot: commands.Bot):
         else:
             await interaction.response.send_message(embed=simple_embed(f"{target.mention}\n```\n{text}\n```", title="ポイント履歴"))
 
-    @bot.tree.command(name="rankings", description="-")
-    async def rankings_command(interaction: discord.Interaction):
-        await interaction.response.defer()
-        rows = [(uid, pts) for uid, pts in await db.top_points(10) if pts >= 1]
-        if not rows:
-            await interaction.followup.send(embed=simple_embed("1ポイント以上の所持者はいません。", title="ポイントランキング"))
-            return
-
-        lines = []
-        for rank, (uid, pts) in enumerate(rows, start=1):
-            name = f"ユーザー({uid})"
-            try:
-                user = interaction.client.get_user(int(uid)) or await interaction.client.fetch_user(int(uid))
-                name = discord.utils.escape_markdown(user.display_name)
-            except Exception:
-                pass
-            lines.append(f"{rank}. {name}: {pts:,} pt")
-        await interaction.followup.send(embed=simple_embed("\n".join(lines), title="ポイントランキング"))
-
     @bot.tree.command(name="give_points", description="-")
     async def give_points_command(interaction: discord.Interaction, user: discord.User, amount: int, reason: str = None):
         await change_points_by_owner(interaction, user, amount, reason, give=True)

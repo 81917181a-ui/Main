@@ -333,6 +333,29 @@ def op_seize(pay: int, now: int):
 
 
 # ------------------------------------------
+# 旧形式データの変換（ハブ1つ・路線が就航先コードだけの形式 -> 現行形式）
+# ------------------------------------------
+def normalize_company(c):
+    if not c:
+        return c
+    if "hubs" not in c:
+        c["hubs"] = [c["hub"]] if c.get("hub") else []
+    c.pop("hub", None)
+    main = c["hubs"][0] if c["hubs"] else None
+
+    def fix(route):
+        if route and "-" not in route and main:
+            return f"{main}-{route}"
+        return route
+
+    c["routes"] = [fix(r) for r in c.get("routes", [])]
+    for p in c.get("planes", []):
+        p["route"] = fix(p.get("route"))
+    c.pop("funds", None)
+    return c
+
+
+# ------------------------------------------
 # Firestore 読み書き
 # ------------------------------------------
 def _col():
@@ -341,11 +364,11 @@ def _col():
 
 def _get_company(uid: str):
     snap = _col().document(uid).get()
-    return snap.to_dict() if snap.exists else None
+    return normalize_company(snap.to_dict()) if snap.exists else None
 
 
 def _all_companies() -> list:
-    return [d.to_dict() for d in _col().stream()]
+    return [normalize_company(d.to_dict()) for d in _col().stream()]
 
 
 def _update_company(uid: str, fn):
@@ -357,7 +380,7 @@ def _update_company(uid: str, fn):
         snap = ref.get(transaction=transaction)
         if not snap.exists:
             raise GameError("航空会社がありません。")
-        data = snap.to_dict()
+        data = normalize_company(snap.to_dict())
         result = fn(data)
         transaction.set(ref, data)
         return result
@@ -1168,13 +1191,26 @@ class Airline(commands.Cog):
     @tasks.loop(minutes=SETTLE_MINUTES)
     async def settle_loop(self):
         try:
+            await self._settle_all()
+        except Exception:
+            traceback.print_exc()
+
+    async def _settle_all(self):
+        try:
             companies = await asyncio.to_thread(_all_companies)
         except Exception as e:
             print(f"[Airline] 会社データの取得に失敗しました: {e}")
             return
-        supply = compute_supply(companies)
-        now = int(time.time())
+        valid = []
         for c in companies:
+            try:
+                compute_supply([c])
+                valid.append(c)
+            except Exception as e:
+                print(f"[Airline] 不正な会社データをスキップしました ({c.get('owner')}): {e}")
+        supply = compute_supply(valid)
+        now = int(time.time())
+        for c in valid:
             uid = str(c["owner"])
             try:
                 events = await update_company(uid, lambda data: settle_company(data, supply, now))

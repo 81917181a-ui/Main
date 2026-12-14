@@ -366,6 +366,11 @@ def _get_company(uid: str):
     return normalize_company(snap.to_dict()) if snap.exists else None
 
 
+def _top_companies(limit: int) -> list:
+    query = _col().order_by("total_profit", direction=db.firestore.Query.DESCENDING).limit(limit)
+    return [normalize_company(d.to_dict()) for d in query.stream()]
+
+
 def _all_companies() -> list:
     return [normalize_company(d.to_dict()) for d in _col().stream()]
 
@@ -1270,3 +1275,48 @@ class Airline(commands.Cog):
         await interaction.response.send_message(
             embed=planes_embed(c, balance), view=BuyView(interaction.user.id), ephemeral=True
         )
+
+
+    @app_commands.command(name="ranking", description="-")
+    @app_commands.rename(kind="type")
+    @app_commands.choices(kind=[
+        app_commands.Choice(name="ポイント数", value="points"),
+        app_commands.Choice(name="航空会社", value="airline"),
+    ])
+    async def ranking(self, interaction: discord.Interaction, kind: app_commands.Choice[str]):
+        await interaction.response.defer()
+
+        if kind.value == "points":
+            rows = [(uid, pts) for uid, pts in await db.top_points(10) if pts >= 1]
+            if not rows:
+                await interaction.followup.send(embed=discord.Embed(
+                    title="ポイントランキング", description="1ポイント以上の所持者はいません。", color=COLOR))
+                return
+            lines = []
+            for rank, (uid, pts) in enumerate(rows, start=1):
+                lines.append(f"{rank}. {await self._user_label(uid)}: {fmt(pts)} pt")
+            await interaction.followup.send(embed=discord.Embed(
+                title="ポイントランキング", description="\n".join(lines), color=COLOR))
+            return
+
+        companies = await asyncio.to_thread(_top_companies, 10)
+        if not companies:
+            await interaction.followup.send(embed=discord.Embed(
+                title="航空会社ランキング", description="航空会社がありません。", color=COLOR))
+            return
+        lines = []
+        for rank, c in enumerate(companies, start=1):
+            owner = await self._user_label(c["owner"])
+            lines.append(
+                f"{rank}. {c['name']} ({owner}): 累計純利益 {fmt(c['total_profit'])} pt"
+                f"  機体 {len(c['planes'])} 機  路線 {len(c['routes'])} 本"
+            )
+        await interaction.followup.send(embed=discord.Embed(
+            title="航空会社ランキング", description="\n".join(lines), color=COLOR))
+
+    async def _user_label(self, uid) -> str:
+        try:
+            user = self.bot.get_user(int(uid)) or await self.bot.fetch_user(int(uid))
+            return discord.utils.escape_markdown(user.display_name)
+        except Exception:
+            return f"ユーザー({uid})"

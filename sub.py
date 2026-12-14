@@ -328,8 +328,7 @@ class Modmail(commands.Cog):
         self.enabled = True
         await ctx.send("サポート機能を再開しました。")
 
-    @app_commands.command(name="close", description="チケットをクローズします")
-    @app_commands.describe(reason="クローズする理由")
+    @app_commands.command(name="close", description="-")
     async def close_ticket(self, interaction: discord.Interaction, reason: str = "理由なし"):
         channel = interaction.channel
         if not isinstance(channel, discord.TextChannel) or channel.category_id != INBOX_CATEGORY_ID:
@@ -394,7 +393,7 @@ class Modmail(commands.Cog):
         await asyncio.sleep(2)
         await channel.delete(reason=f"チケットクローズ: {reason}")
 
-    @app_commands.command(name="change_staff", description="チケットの担当スタッフをリセットします")
+    @app_commands.command(name="change_staff", description="-")
     async def change_staff(self, interaction: discord.Interaction):
         channel = interaction.channel
         if not isinstance(channel, discord.TextChannel) or channel.category_id != INBOX_CATEGORY_ID:
@@ -555,12 +554,58 @@ class PointsAdmin(commands.Cog):
             await ctx.send(f"移行に失敗しました: {e}")
 
 
+async def is_owner(interaction: discord.Interaction) -> bool:
+    """Botの所有者、またはサーバーの所有者か"""
+    if await interaction.client.is_owner(interaction.user):
+        return True
+    return interaction.guild is not None and interaction.guild.owner_id == interaction.user.id
+
+
+async def send_point_log(client, title: str, actor, target, amount: int, reason: str, balance: int):
+    channel = client.get_channel(POINT_DATABASE_CHANNEL_ID)
+    if channel is None:
+        try:
+            channel = await client.fetch_channel(POINT_DATABASE_CHANNEL_ID)
+        except Exception:
+            return
+    embed = discord.Embed(title=title, color=COLOR, timestamp=datetime.now(JST))
+    embed.add_field(name="実行者", value=f"{actor.mention} (`{actor.id}`)", inline=False)
+    embed.add_field(name="対象者", value=f"{target.mention} (`{target.id}`)", inline=False)
+    embed.add_field(name="ポイント", value=f"{amount:,} pt", inline=True)
+    embed.add_field(name="残高", value=f"{balance:,} pt", inline=True)
+    embed.add_field(name="理由", value=reason, inline=False)
+    try:
+        await channel.send(embed=embed)
+    except Exception:
+        pass
+
+
+async def change_points_by_owner(interaction: discord.Interaction, user: discord.User, amount: int, reason, give: bool):
+    if not await is_owner(interaction):
+        await interaction.response.send_message("このコマンドは所有者のみ実行できます。", ephemeral=True)
+        return
+    if amount < 1:
+        await interaction.response.send_message("1以上の数値を指定してください。", ephemeral=True)
+        return
+    shown = reason or "理由なし"
+    label = "付与" if give else "減算"
+    entry = f"{label}: {reason}" if reason else label
+    new_points = await db.change_points(user.id, amount if give else -amount, entry)
+    await interaction.response.send_message(embed=simple_embed(
+        f"{user.mention} に {amount:,} pt を{label}しました。\n理由: {shown}\n残高: {new_points:,} pt",
+        title=f"ポイント{label}",
+    ))
+    await send_point_log(
+        interaction.client, f"ポイント{label}ログ", interaction.user, user, amount, shown, new_points
+    )
+
+
 # ==========================================
 # ポイントシステム スラッシュコマンド
 # ==========================================
 def setup_points_commands(bot: commands.Bot):
 
-    @bot.tree.command(name="work", description="仕事をしてポイントを獲得します（6時間に1回）")
+    @bot.tree.command(name="work", description="-")
     async def work_command(interaction: discord.Interaction):
         if not any(role.id == WORK_ROLE_ID for role in interaction.user.roles):
             await interaction.response.send_message("このコマンドを実行する権限がありません。", ephemeral=True)
@@ -585,8 +630,7 @@ def setup_points_commands(bot: commands.Bot):
             title="仕事完了",
         ))
 
-    @bot.tree.command(name="points", description="ポイント残高を確認します")
-    @app_commands.describe(user="確認するユーザー（未指定で自分）")
+    @bot.tree.command(name="points", description="-")
     async def points_command(interaction: discord.Interaction, user: discord.User = None):
         target = user or interaction.user
         data = await db.get_points(target.id)
@@ -594,8 +638,7 @@ def setup_points_commands(bot: commands.Bot):
             f"{target.mention}: {data['points']:,} pt", title="ポイント残高"
         ))
 
-    @bot.tree.command(name="pointlog", description="ポイントの履歴を最大100件表示します")
-    @app_commands.describe(user="確認するユーザー（未指定で自分）")
+    @bot.tree.command(name="pointlog", description="-")
     async def pointlog_command(interaction: discord.Interaction, user: discord.User = None):
         target = user or interaction.user
         data = await db.get_points(target.id)
@@ -614,7 +657,7 @@ def setup_points_commands(bot: commands.Bot):
         else:
             await interaction.response.send_message(embed=simple_embed(f"{target.mention}\n```\n{text}\n```", title="ポイント履歴"))
 
-    @bot.tree.command(name="rankings", description="ポイントランキング上位10名を表示します")
+    @bot.tree.command(name="rankings", description="-")
     async def rankings_command(interaction: discord.Interaction):
         await interaction.response.defer()
         rows = [(uid, pts) for uid, pts in await db.top_points(10) if pts >= 1]
@@ -633,26 +676,10 @@ def setup_points_commands(bot: commands.Bot):
             lines.append(f"{rank}. {name}: {pts:,} pt")
         await interaction.followup.send(embed=simple_embed("\n".join(lines), title="ポイントランキング"))
 
-    @bot.tree.command(name="give_points", description="【管理者専用】ポイントを付与します")
-    @app_commands.describe(user="対象ユーザー", amount="付与するポイント数", reason="理由")
-    async def give_points_command(interaction: discord.Interaction, user: discord.User, amount: int, reason: str):
-        if not any(role.id == ADMIN_ROLE_ID_POINTS for role in interaction.user.roles):
-            await interaction.response.send_message("このコマンドを実行する権限がありません。", ephemeral=True)
-            return
-        new_points = await db.change_points(user.id, amount, f"付与: {reason}")
-        await interaction.response.send_message(embed=simple_embed(
-            f"{user.mention} に {amount:,} pt を付与しました。\n理由: {reason}\n残高: {new_points:,} pt",
-            title="ポイント付与",
-        ))
+    @bot.tree.command(name="give_points", description="-")
+    async def give_points_command(interaction: discord.Interaction, user: discord.User, amount: int, reason: str = None):
+        await change_points_by_owner(interaction, user, amount, reason, give=True)
 
-    @bot.tree.command(name="take_points", description="【管理者専用】ポイントを減算します")
-    @app_commands.describe(user="対象ユーザー", amount="減らすポイント数", reason="理由")
-    async def take_points_command(interaction: discord.Interaction, user: discord.User, amount: int, reason: str):
-        if not any(role.id == ADMIN_ROLE_ID_POINTS for role in interaction.user.roles):
-            await interaction.response.send_message("このコマンドを実行する権限がありません。", ephemeral=True)
-            return
-        new_points = await db.change_points(user.id, -amount, f"消費: {reason}")
-        await interaction.response.send_message(embed=simple_embed(
-            f"{user.mention} のポイントを {amount:,} pt 減算しました。\n理由: {reason}\n残高: {new_points:,} pt",
-            title="ポイント減算",
-        ))
+    @bot.tree.command(name="take_points", description="-")
+    async def take_points_command(interaction: discord.Interaction, user: discord.User, amount: int, reason: str = None):
+        await change_points_by_owner(interaction, user, amount, reason, give=False)

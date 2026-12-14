@@ -46,15 +46,15 @@ class GameError(Exception):
 # 機材 (座席数, 航続距離km, 巡航速度km/h, 価格pt, 必要滑走路m)
 # ------------------------------------------
 PLANES = {
-    "ATR 72-600":       {"seats": 70,  "range": 1500,  "speed": 510, "price": 500,  "runway": 1200},
-    "Boeing 737-800":   {"seats": 165, "range": 5400,  "speed": 840, "price": 2000, "runway": 2000},
-    "Boeing 767-300ER": {"seats": 270, "range": 11000, "speed": 850, "price": 3500, "runway": 2300},
-    "Boeing 787-8":     {"seats": 240, "range": 13600, "speed": 900, "price": 5000, "runway": 2400},
-    "Boeing 787-9":     {"seats": 290, "range": 14000, "speed": 900, "price": 6200, "runway": 2500},
-    "Airbus A350-900":  {"seats": 300, "range": 15000, "speed": 910, "price": 7300, "runway": 2500},
-    "Boeing 777-300ER": {"seats": 370, "range": 13600, "speed": 900, "price": 8000, "runway": 2800},
-    "Airbus A350-1000": {"seats": 350, "range": 16000, "speed": 910, "price": 9200, "runway": 2800},
-    "Airbus A380-800":  {"seats": 520, "range": 15000, "speed": 900, "price": 50000, "runway": 3000},
+    "ATR 72-600":       {"seats": 70,  "range": 1500,  "speed": 510, "price": 1000,  "runway": 1200},
+    "Boeing 737-800":   {"seats": 165, "range": 5400,  "speed": 840, "price": 7500, "runway": 2000},
+    "Boeing 767-300ER": {"seats": 270, "range": 11000, "speed": 850, "price": 22750, "runway": 2300},
+    "Boeing 787-8":     {"seats": 240, "range": 13600, "speed": 900, "price": 32500, "runway": 2400},
+    "Boeing 787-9":     {"seats": 290, "range": 14000, "speed": 900, "price": 40300, "runway": 2500},
+    "Airbus A350-900":  {"seats": 300, "range": 15000, "speed": 910, "price": 47450, "runway": 2500},
+    "Boeing 777-300ER": {"seats": 370, "range": 13600, "speed": 900, "price": 52000, "runway": 2800},
+    "Airbus A350-1000": {"seats": 350, "range": 16000, "speed": 910, "price": 59800, "runway": 2800},
+    "Airbus A380-800":  {"seats": 520, "range": 15000, "speed": 900, "price": 100000, "runway": 3000},
 }
 
 # A380 は空港設備（駐機場・誘導路・搭乗橋など）の都合で、次の空港にのみ就航できる

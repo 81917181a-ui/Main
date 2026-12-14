@@ -19,6 +19,8 @@ COLOR = discord.Color.from_rgb(255, 87, 34)
 # ゲーム設定（バランス調整はここ）
 # ------------------------------------------
 COMPANY_COST = 500          # 会社設立コスト（個人ポイント）
+HUB_COST = 2500             # ハブ（拠点空港）追加コスト（個人ポイント）
+MAX_HUBS = 5                # ハブの最大数
 TAX_RATE = 0.20             # 運賃収入に対する税率
 LOAN_LIMIT = 30000          # 借入上限（元本）
 LOAN_INTEREST = 0.10        # 借入時に上乗せされる利息
@@ -33,6 +35,7 @@ MAX_ROUTES = 24
 MAX_PLANES = 25
 SETTLE_MINUTES = 10         # 運航収入の集計間隔
 START_MODEL = "ATR 72-600"
+A380_MODEL = "Airbus A380-800"
 
 
 class GameError(Exception):
@@ -40,23 +43,26 @@ class GameError(Exception):
 
 
 # ------------------------------------------
-# 機材 (座席数, 航続距離km, 巡航速度km/h, 価格pt)
+# 機材 (座席数, 航続距離km, 巡航速度km/h, 価格pt, 必要滑走路m)
 # ------------------------------------------
 PLANES = {
-    "ATR 72-600":      {"seats": 70,  "range": 1500,  "speed": 510, "price": 3000},
-    "Boeing 737-800":  {"seats": 165, "range": 5400,  "speed": 840, "price": 12000},
-    "Boeing 767-300ER": {"seats": 270, "range": 11000, "speed": 850, "price": 20000},
-    "Boeing 787-8":    {"seats": 240, "range": 13600, "speed": 900, "price": 28000},
-    "Boeing 787-9":    {"seats": 290, "range": 14000, "speed": 900, "price": 35000},
-    "Airbus A350-900": {"seats": 300, "range": 15000, "speed": 910, "price": 42000},
-    "Boeing 777-300ER": {"seats": 370, "range": 13600, "speed": 900, "price": 45000},
-    "Airbus A350-1000": {"seats": 350, "range": 16000, "speed": 910, "price": 52000},
-    "Airbus A380-800": {"seats": 520, "range": 15000, "speed": 900, "price": 80000},
+    "ATR 72-600":       {"seats": 70,  "range": 1500,  "speed": 510, "price": 3000,  "runway": 1200},
+    "Boeing 737-800":   {"seats": 165, "range": 5400,  "speed": 840, "price": 12000, "runway": 2000},
+    "Boeing 767-300ER": {"seats": 270, "range": 11000, "speed": 850, "price": 20000, "runway": 2300},
+    "Boeing 787-8":     {"seats": 240, "range": 13600, "speed": 900, "price": 28000, "runway": 2400},
+    "Boeing 787-9":     {"seats": 290, "range": 14000, "speed": 900, "price": 35000, "runway": 2500},
+    "Airbus A350-900":  {"seats": 300, "range": 15000, "speed": 910, "price": 42000, "runway": 2500},
+    "Boeing 777-300ER": {"seats": 370, "range": 13600, "speed": 900, "price": 45000, "runway": 2800},
+    "Airbus A350-1000": {"seats": 350, "range": 16000, "speed": 910, "price": 52000, "runway": 2800},
+    "Airbus A380-800":  {"seats": 520, "range": 15000, "speed": 900, "price": 80000, "runway": 3000},
 }
+
+# A380 は空港設備（駐機場・誘導路・搭乗橋など）の都合で、次の空港にのみ就航できる
+A380_AIRPORTS = {"HND", "NRT", "CTS", "FUK", "OKA", "SDJ"}
 
 # ------------------------------------------
 # 日本の民間空港 (名称, 緯度, 経度, 規模1-5)
-# 追加したい空港はここに1行足すだけで使えます
+# 追加したい空港は AIRPORTS と RUNWAY に1行ずつ足すだけで使えます
 # ------------------------------------------
 AIRPORTS = {
     "HND": ("東京(羽田)", 35.549, 139.780, 5),
@@ -139,6 +145,23 @@ AIRPORTS = {
     "OGN": ("与那国", 24.467, 122.978, 1),
 }
 
+# 各空港の最長滑走路 (m) ※おおよその値
+RUNWAY = {
+    "HND": 3360, "NRT": 4000, "ITM": 3000, "KIX": 4000, "UKB": 2500, "NGO": 3500,
+    "CTS": 3000, "OKD": 1500, "FUK": 2800, "OKA": 3000, "SDJ": 3000, "HIJ": 3000,
+    "OKJ": 3000, "TAK": 2500, "MYJ": 2500, "KCZ": 2000, "TKS": 2500, "KMJ": 3000,
+    "NGS": 3000, "KOJ": 3000, "OIT": 3000, "KMI": 2500, "KKJ": 2500, "HSG": 2000,
+    "UBJ": 2500, "IWK": 2440, "TTJ": 2000, "YGJ": 2500, "IZO": 2000, "OKI": 2000,
+    "KMQ": 2700, "TOY": 2000, "NTQ": 2000, "KIJ": 2500, "FSZ": 2500, "MMJ": 2000,
+    "NKM": 1740, "SHM": 2000, "TJH": 1200, "IBR": 2700, "FKS": 1200, "GAJ": 2000,
+    "SYO": 2500, "AXT": 2500, "ONJ": 2000, "AOJ": 3000, "HNA": 2500, "HKD": 3000,
+    "OIR": 1500, "AKJ": 2500, "KUH": 2500, "MMB": 2500, "OBO": 2500, "SHB": 2000,
+    "MBE": 2000, "WKJ": 2200, "RIS": 1800, "RBJ": 800,  "OIM": 1800, "MYE": 1200,
+    "HAC": 2000, "TSJ": 1900, "IKI": 1200, "FUJ": 2000, "TNE": 2000, "KUM": 1500,
+    "ASJ": 2000, "KKX": 1200, "TKN": 2000, "RNJ": 1400, "UEO": 2000, "KJP": 800,
+    "MMD": 1500, "KTD": 1500, "MMY": 2000, "SHI": 3000, "ISG": 2000, "OGN": 2000,
+}
+
 
 # ------------------------------------------
 # 計算ロジック
@@ -158,7 +181,18 @@ def distance_km(a: str, b: str) -> float:
 
 
 def route_key(a: str, b: str) -> str:
+    """路線の市場キー（向きに依存しない）"""
     return "-".join(sorted([a, b]))
+
+
+def split_route(route: str):
+    a, b = route.split("-")
+    return a, b
+
+
+def route_dist(route: str) -> float:
+    a, b = split_route(route)
+    return distance_km(a, b)
 
 
 def cycle_hours(model: str, dist: float) -> float:
@@ -181,12 +215,31 @@ def normalize_code(text: str):
     return None
 
 
+def can_land(model: str, code: str) -> bool:
+    """その空港で、その機材が離着陸できるか"""
+    if model == A380_MODEL:
+        return code in A380_AIRPORTS
+    return RUNWAY[code] >= PLANES[model]["runway"]
+
+
+def fly_check(model: str, route: str):
+    """その機材がその路線を飛べない場合は理由を返す（飛べるなら None）"""
+    a, b = split_route(route)
+    for code in (a, b):
+        if not can_land(model, code):
+            return f"{code} は滑走路の都合で {model} が離着陸できません。"
+    d = distance_km(a, b)
+    if PLANES[model]["range"] < d:
+        return f"航続距離が不足しています（路線 {round(d)}km / 航続 {fmt(PLANES[model]['range'])}km）。"
+    return None
+
+
 def new_company(owner: int, name: str, hub: str) -> dict:
     now = int(time.time())
     return {
         "owner": owner,
         "name": name,
-        "hub": hub,
+        "hubs": [hub],
         "routes": [],
         "planes": [{"id": 1, "model": START_MODEL, "route": None, "last_settled": now}],
         "next_plane": 2,
@@ -206,11 +259,12 @@ def compute_supply(companies: list) -> dict:
     supply = defaultdict(float)
     for c in companies:
         for p in c["planes"]:
-            if not p.get("route"):
+            route = p.get("route")
+            if not route:
                 continue
-            d = distance_km(c["hub"], p["route"])
+            d = route_dist(route)
             trips_per_day = 24 / cycle_hours(p["model"], d)
-            supply[route_key(c["hub"], p["route"])] += PLANES[p["model"]]["seats"] * trips_per_day
+            supply[route_key(*split_route(route))] += PLANES[p["model"]]["seats"] * trips_per_day
     return supply
 
 
@@ -225,16 +279,16 @@ def settle_company(c: dict, supply: dict, now: int) -> dict:
             p["last_settled"] = now
             continue
         spec = PLANES[p["model"]]
-        d = distance_km(c["hub"], route)
+        a, b = split_route(route)
+        d = distance_km(a, b)
         cycle = cycle_hours(p["model"], d) * 3600
         last = p.get("last_settled", now)
         if now - last > MAX_CATCHUP:
             last = now - MAX_CATCHUP
         trips = int((now - last) // cycle)
         if trips > 0:
-            key = route_key(c["hub"], route)
-            sup = max(supply.get(key, 0), 1)
-            fill = min(0.95, max(0.05, market_demand(c["hub"], route) / sup))
+            sup = max(supply.get(route_key(a, b), 0), 1)
+            fill = min(0.95, max(0.05, market_demand(a, b) / sup))
             revenue += int(trips * 2 * spec["seats"] * fill * fare(d))
             last += trips * cycle
         p["last_settled"] = int(last)
@@ -364,54 +418,68 @@ def find_plane(c: dict, plane_id: int):
     raise GameError("機体が見つかりません。")
 
 
-def op_add_route(code: str):
+def op_add_route(origin: str, dest: str):
     def fn(c):
-        if code == c["hub"]:
-            raise GameError("拠点空港と同じ空港は指定できません。")
-        if code in c["routes"]:
+        if origin not in c["hubs"]:
+            raise GameError("出発地は自社のハブ空港を指定してください。")
+        if dest == origin:
+            raise GameError("出発地と同じ空港は指定できません。")
+        key = route_key(origin, dest)
+        if any(route_key(*split_route(r)) == key for r in c["routes"]):
             raise GameError("その路線は既に就航しています。")
         if len(c["routes"]) >= MAX_ROUTES:
             raise GameError(f"路線は最大 {MAX_ROUTES} 本までです。")
-        c["routes"].append(code)
-        # 初めての路線なら、未割当の機体を自動で割り当てる
+        route = f"{origin}-{dest}"
+        c["routes"].append(route)
+        # 初めての路線なら、飛べる機体を自動で割り当てる
         if not any(p.get("route") for p in c["planes"]):
-            d = distance_km(c["hub"], code)
             for p in c["planes"]:
-                if PLANES[p["model"]]["range"] >= d:
-                    p["route"] = code
+                if fly_check(p["model"], route) is None:
+                    p["route"] = route
                     p["last_settled"] = int(time.time())
-                    return f"{c['hub']}-{code} を追加し、機体 #{p['id']} を割り当てました。"
-        return f"{c['hub']}-{code} を追加しました。"
+                    return f"{route} を追加し、機体 #{p['id']} を割り当てました。"
+        return f"{route} を追加しました。"
     return fn
 
 
-def op_remove_route(code: str):
+def op_remove_route(route: str):
     def fn(c):
-        if code not in c["routes"]:
+        if route not in c["routes"]:
             raise GameError("その路線はありません。")
-        c["routes"].remove(code)
+        c["routes"].remove(route)
         for p in c["planes"]:
-            if p.get("route") == code:
+            if p.get("route") == route:
                 p["route"] = None
-        return f"{c['hub']}-{code} を削除しました。"
+        return f"{route} を削除しました。"
     return fn
 
 
-def op_assign(plane_id: int, code):
+def op_assign(plane_id: int, route):
     def fn(c):
         p = find_plane(c, plane_id)
-        if code is None:
+        if route is None:
             p["route"] = None
             p["last_settled"] = int(time.time())
             return f"#{p['id']} {p['model']} を未割当にしました。"
-        if code not in c["routes"]:
+        if route not in c["routes"]:
             raise GameError("その路線はありません。")
-        d = distance_km(c["hub"], code)
-        if PLANES[p["model"]]["range"] < d:
-            raise GameError(f"航続距離が不足しています（路線 {round(d)}km / 航続 {PLANES[p['model']]['range']}km）。")
-        p["route"] = code
+        reason = fly_check(p["model"], route)
+        if reason:
+            raise GameError(reason)
+        p["route"] = route
         p["last_settled"] = int(time.time())
-        return f"#{p['id']} {p['model']} を {c['hub']}-{code} に割り当てました。"
+        return f"#{p['id']} {p['model']} を {route} に割り当てました。"
+    return fn
+
+
+def op_add_hub(code: str):
+    def fn(c):
+        if code in c["hubs"]:
+            raise GameError("その空港は既にハブです。")
+        if len(c["hubs"]) >= MAX_HUBS:
+            raise GameError(f"ハブは最大 {MAX_HUBS} か所までです。")
+        c["hubs"].append(code)
+        return code
     return fn
 
 
@@ -465,6 +533,28 @@ def op_reduce_debt(pay: int):
 # ------------------------------------------
 # 個人ポイントが絡む操作（会社データとポイントの両方を更新）
 # ------------------------------------------
+async def add_hub(uid, code: str) -> str:
+    c = await get_company(uid)
+    if c is None:
+        raise GameError("航空会社がありません。")
+    if code in c["hubs"]:
+        raise GameError("その空港は既にハブです。")
+    if len(c["hubs"]) >= MAX_HUBS:
+        raise GameError(f"ハブは最大 {MAX_HUBS} か所までです。")
+    if not can_land(START_MODEL, code):
+        raise GameError(f"{code} は滑走路が短く、ハブにできません。")
+    new = await db.change_points(uid, -HUB_COST, f"ハブ追加: {code}", min_balance=0)
+    if new is None:
+        have = (await db.get_points(uid))["points"]
+        raise GameError(f"ポイントが足りません（必要 {fmt(HUB_COST)} pt / 所持 {fmt(have)} pt）。")
+    try:
+        await update_company(uid, op_add_hub(code))
+    except Exception:
+        await db.change_points(uid, HUB_COST, f"ハブ追加の取消: {code}")
+        raise
+    return f"{code} ({AIRPORTS[code][0]}) をハブに追加しました（{fmt(HUB_COST)} pt）。残高 {fmt(new)} pt"
+
+
 async def buy_plane(uid, model: str) -> str:
     spec = PLANES[model]
     c = await get_company(uid)
@@ -472,6 +562,8 @@ async def buy_plane(uid, model: str) -> str:
         raise GameError("航空会社がありません。")
     if len(c["planes"]) >= MAX_PLANES:
         raise GameError(f"機体は最大 {MAX_PLANES} 機までです。")
+    if not any(can_land(model, h) for h in c["hubs"]):
+        raise GameError("ハブ空港の滑走路では、この機材は運用できません。")
     new = await db.change_points(uid, -spec["price"], f"機体購入: {model}", min_balance=0)
     if new is None:
         have = (await db.get_points(uid))["points"]
@@ -542,24 +634,28 @@ async def enforce_loan(uid, now: int) -> list:
 # ------------------------------------------
 # 表示
 # ------------------------------------------
+def ap_name(code: str) -> str:
+    return f"{code} ({AIRPORTS[code][0]})"
+
+
 def estimate_daily_net(c: dict, p: dict) -> int:
     """この機体の1日あたり税引後収入の目安（他社の競合がない場合）"""
     route = p.get("route")
     if not route:
         return 0
+    a, b = split_route(route)
     spec = PLANES[p["model"]]
-    d = distance_km(c["hub"], route)
+    d = distance_km(a, b)
     trips = 24 / cycle_hours(p["model"], d)
     own_supply = sum(
         PLANES[q["model"]]["seats"] * 24 / cycle_hours(q["model"], d)
         for q in c["planes"] if q.get("route") == route
     )
-    fill = min(0.95, max(0.05, market_demand(c["hub"], route) / max(own_supply, 1)))
+    fill = min(0.95, max(0.05, market_demand(a, b) / max(own_supply, 1)))
     return int(trips * 2 * spec["seats"] * fill * fare(d) * (1 - TAX_RATE))
 
 
 def build_embed(c: dict, category: str, balance=None) -> discord.Embed:
-    hub = c["hub"]
     titles = {"overview": "概要", "routes": "路線", "fleet": "機材", "finance": "財務", "loan": "借入"}
     e = discord.Embed(title=f"{c['name']} - {titles[category]}", color=COLOR)
     loan = c.get("loan")
@@ -567,7 +663,7 @@ def build_embed(c: dict, category: str, balance=None) -> discord.Embed:
 
     if category == "overview":
         e.description = "\n".join(balance_line + [
-            f"拠点空港: {hub} ({AIRPORTS[hub][0]})",
+            "ハブ空港: " + ", ".join(ap_name(h) for h in c["hubs"]),
             f"保有機体: {len(c['planes'])} 機",
             f"就航路線: {len(c['routes'])} 路線",
             f"借入残高: {fmt(loan['debt']) if loan else 0} pt",
@@ -579,12 +675,12 @@ def build_embed(c: dict, category: str, balance=None) -> discord.Embed:
             e.description = "就航路線はありません。「路線追加」から空港コードを指定してください。"
         else:
             lines = []
-            for code in c["routes"]:
-                d = distance_km(hub, code)
-                n = sum(1 for p in c["planes"] if p.get("route") == code)
+            for route in c["routes"]:
+                a, b = split_route(route)
+                n = sum(1 for p in c["planes"] if p.get("route") == route)
                 lines.append(
-                    f"{hub}-{code} ({AIRPORTS[code][0]})  {round(d)}km  運賃 {fare(d):.1f} pt  "
-                    f"需要 {fmt(market_demand(hub, code))}/日  割当 {n} 機"
+                    f"{route} ({AIRPORTS[a][0]} - {AIRPORTS[b][0]})  {round(distance_km(a, b))}km  "
+                    f"運賃 {fare(distance_km(a, b)):.1f} pt  需要 {fmt(market_demand(a, b))}/日  割当 {n} 機"
                 )
             e.description = "\n".join(lines)
 
@@ -594,13 +690,11 @@ def build_embed(c: dict, category: str, balance=None) -> discord.Embed:
             spec = PLANES[p["model"]]
             if p.get("route"):
                 lines.append(
-                    f"#{p['id']} {p['model']}  {spec['seats']}席  {hub}-{p['route']}  "
+                    f"#{p['id']} {p['model']}  {spec['seats']}席  {p['route']}  "
                     f"日収目安 {fmt(estimate_daily_net(c, p))} pt"
                 )
             else:
                 lines.append(f"#{p['id']} {p['model']}  {spec['seats']}席  未割当")
-        if lines:
-            lines.append("\n日収目安は税引後・他社の競合がない場合の値です。")
         e.description = "\n".join(lines) if lines else "保有機体はありません。"
 
     elif category == "finance":
@@ -720,9 +814,12 @@ class PickView(OwnerView):
 # ------------------------------------------
 # モーダル
 # ------------------------------------------
+BAD_CODE = "その空港コードは登録されていません。日本の民間空港の3桁コードを指定してください。"
+
+
 class CreateModal(discord.ui.Modal, title="航空会社の設立"):
     name = discord.ui.TextInput(label="会社名", max_length=30)
-    hub = discord.ui.TextInput(label="拠点空港（3桁コード 例: HND）", min_length=3, max_length=3)
+    hub = discord.ui.TextInput(label="拠点空港（3桁コード）", min_length=3, max_length=3)
 
     def __init__(self, origin: discord.Interaction):
         super().__init__()
@@ -731,7 +828,10 @@ class CreateModal(discord.ui.Modal, title="航空会社の設立"):
     async def on_submit(self, interaction: discord.Interaction):
         hub = normalize_code(self.hub.value)
         if not hub:
-            await reply(interaction, "その空港コードは登録されていません。日本の民間空港の3桁コードを指定してください。")
+            await reply(interaction, BAD_CODE)
+            return
+        if not can_land(START_MODEL, hub):
+            await reply(interaction, f"{hub} は滑走路が短く、初期機体 {START_MODEL} も運用できないため拠点にできません。")
             return
         await interaction.response.defer(ephemeral=True)
         try:
@@ -748,20 +848,44 @@ class CreateModal(discord.ui.Modal, title="航空会社の設立"):
 
 
 class AddRouteModal(discord.ui.Modal, title="路線追加"):
-    code = discord.ui.TextInput(label="就航先の空港（3桁コード 例: CTS）", min_length=3, max_length=3)
+    origin = discord.ui.TextInput(label="出発ハブ（3桁コード）", min_length=3, max_length=3)
+    dest = discord.ui.TextInput(label="就航先（3桁コード）", min_length=3, max_length=3)
+
+    def __init__(self, panel, default_hub: str):
+        super().__init__()
+        self.panel = panel
+        self.origin.default = default_hub
+
+    async def on_submit(self, interaction: discord.Interaction):
+        origin = normalize_code(self.origin.value)
+        dest = normalize_code(self.dest.value)
+        if not origin or not dest:
+            await reply(interaction, BAD_CODE)
+            return
+        await interaction.response.defer(ephemeral=True)
+        try:
+            text = await update_company(interaction.user.id, op_add_route(origin, dest))
+        except GameError as e:
+            text = str(e)
+        await interaction.followup.send(text, ephemeral=True)
+        await self.panel.refresh()
+
+
+class AddHubModal(discord.ui.Modal):
+    code = discord.ui.TextInput(label="ハブにする空港（3桁コード）", min_length=3, max_length=3)
 
     def __init__(self, panel):
-        super().__init__()
+        super().__init__(title=f"ハブ追加（{fmt(HUB_COST)} pt）")
         self.panel = panel
 
     async def on_submit(self, interaction: discord.Interaction):
         code = normalize_code(self.code.value)
         if not code:
-            await reply(interaction, "その空港コードは登録されていません。日本の民間空港の3桁コードを指定してください。")
+            await reply(interaction, BAD_CODE)
             return
         await interaction.response.defer(ephemeral=True)
         try:
-            text = await update_company(interaction.user.id, op_add_route(code))
+            text = await add_hub(interaction.user.id, code)
         except GameError as e:
             text = str(e)
         await interaction.followup.send(text, ephemeral=True)
@@ -821,6 +945,7 @@ class AirlinePanel(OwnerView):
                 ("路線追加", discord.ButtonStyle.success, self.act_add_route),
                 ("路線削除", discord.ButtonStyle.secondary, self.act_remove_route),
                 ("機体割当", discord.ButtonStyle.secondary, self.act_assign),
+                ("ハブ追加", discord.ButtonStyle.primary, self.act_add_hub),
             ]
         if self.category == "fleet":
             return [("機体売却", discord.ButtonStyle.danger, self.act_sell)]
@@ -882,19 +1007,26 @@ class AirlinePanel(OwnerView):
             await delete_company(self.owner_id)
             return "航空会社を削除しました。"
         await interaction.response.send_message(
-            "航空会社を削除します。機体・路線はすべて失われ、設立費用は戻りません。よろしいですか。",
+            "航空会社を削除します。機体・路線・ハブはすべて失われ、設立費用は戻りません。よろしいですか。",
             view=ConfirmView(self.owner_id, action, after=self.refresh), ephemeral=True,
         )
 
     async def act_add_route(self, interaction: discord.Interaction):
-        await interaction.response.send_modal(AddRouteModal(self))
+        c = await self._fresh()
+        await interaction.response.send_modal(AddRouteModal(self, c["hubs"][0]))
+
+    async def act_add_hub(self, interaction: discord.Interaction):
+        await interaction.response.send_modal(AddHubModal(self))
 
     async def act_remove_route(self, interaction: discord.Interaction):
         c = await self._fresh()
         if not c["routes"]:
             await reply(interaction, "就航路線がありません。")
             return
-        options = [discord.SelectOption(label=f"{c['hub']}-{r}", description=AIRPORTS[r][0], value=r) for r in c["routes"]]
+        options = []
+        for r in c["routes"]:
+            a, b = split_route(r)
+            options.append(discord.SelectOption(label=r, description=f"{AIRPORTS[a][0]} - {AIRPORTS[b][0]}", value=r))
 
         async def callback(value):
             return await update_company(self.owner_id, op_remove_route(value))
@@ -921,10 +1053,9 @@ class AirlinePanel(OwnerView):
         async def step1(value):
             fresh = await self._fresh()
             plane = find_plane(fresh, int(value))
-            rng = PLANES[plane["model"]]["range"]
             route_opts = [
-                discord.SelectOption(label=f"{fresh['hub']}-{r}", description=f"{round(distance_km(fresh['hub'], r))}km", value=r)
-                for r in fresh["routes"] if distance_km(fresh["hub"], r) <= rng
+                discord.SelectOption(label=r, description=f"{round(route_dist(r))}km", value=r)
+                for r in fresh["routes"] if fly_check(plane["model"], r) is None
             ]
             route_opts.append(discord.SelectOption(label="未割当にする", value="none"))
 
@@ -934,7 +1065,7 @@ class AirlinePanel(OwnerView):
                 )
 
             return (
-                f"#{plane['id']} {plane['model']} の路線を選択してください。",
+                f"#{plane['id']} {plane['model']} の路線を選択してください（飛べない路線は表示されません）。",
                 PickView(self.owner_id, "路線を選択", route_opts, step2, after=self.refresh),
             )
 
@@ -1008,10 +1139,13 @@ def planes_embed(c: dict, balance: int) -> discord.Embed:
     for p in c["planes"]:
         owned[p["model"]] += 1
     owned_lines = [f"{m} x{n}" for m, n in owned.items()] or ["なし"]
-    shop_lines = [
-        f"{name}  {fmt(s['price'])} pt  {s['seats']}席  航続{fmt(s['range'])}km  巡航{s['speed']}km/h"
-        for name, s in PLANES.items()
-    ]
+    a380_names = "・".join(AIRPORTS[code][0] for code in ("HND", "NRT", "CTS", "FUK", "OKA", "SDJ"))
+    shop_lines = []
+    for name, s in PLANES.items():
+        limit = f"就航可: {a380_names}のみ" if name == A380_MODEL else f"必要滑走路 {fmt(s['runway'])}m"
+        shop_lines.append(
+            f"{name}  {fmt(s['price'])} pt  {s['seats']}席  航続{fmt(s['range'])}km  {limit}"
+        )
     e = discord.Embed(title="機材", color=COLOR)
     e.add_field(name=f"保有機体（所持ポイント {fmt(balance)} pt）", value="\n".join(owned_lines), inline=False)
     e.add_field(name="購入可能機材", value="\n".join(shop_lines), inline=False)
@@ -1063,36 +1197,41 @@ class Airline(commands.Cog):
     async def before_settle(self):
         await self.bot.wait_until_ready()
 
-    @app_commands.command(name="airline", description="航空会社の管理パネルを開きます")
-    @app_commands.describe(user="他のユーザーの航空会社を見る場合に指定")
+    @app_commands.command(name="airline", description="-")
     async def airline(self, interaction: discord.Interaction, user: discord.User = None):
-        if user is not None and user.id != interaction.user.id:
-            c = await get_company(user.id)
+        target = user or interaction.user
+        c = await get_company(target.id)
+
+        # 他のユーザーの会社は概要を表示するだけ
+        if target.id != interaction.user.id:
             if c is None:
                 await interaction.response.send_message("そのユーザーは航空会社を持っていません。", ephemeral=True)
                 return
             await interaction.response.send_message(embed=build_embed(c, "overview"))
             return
 
-        await interaction.response.defer(ephemeral=True)
-        c = await get_company(interaction.user.id)
         if c is None:
-            await interaction.followup.send(
+            await interaction.response.send_message(
                 f"航空会社を持っていません。設立には {COMPANY_COST} pt が必要です。",
                 view=CreateView(interaction.user.id, interaction),
+                ephemeral=True,
             )
             return
+
+        # 管理パネルは全員に見える形で表示（操作できるのは本人のみ）
+        await interaction.response.defer()
         panel = AirlinePanel(interaction.user.id, interaction)
         panel.company = c
         balance = (await db.get_points(interaction.user.id))["points"]
         await interaction.followup.send(embed=build_embed(c, "overview", balance), view=panel)
 
-    @app_commands.command(name="planes", description="保有機体の確認と機体の購入")
+    @app_commands.command(name="planes", description="-")
     async def planes(self, interaction: discord.Interaction):
         c = await get_company(interaction.user.id)
         if c is None:
             await interaction.response.send_message("先に /airline で航空会社を設立してください。", ephemeral=True)
             return
+        balance = (await db.get_points(interaction.user.id))["points"]
         await interaction.response.send_message(
-            embed=planes_embed(c, (await db.get_points(interaction.user.id))['points']), view=BuyView(interaction.user.id), ephemeral=True
+            embed=planes_embed(c, balance), view=BuyView(interaction.user.id), ephemeral=True
         )

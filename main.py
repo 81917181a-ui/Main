@@ -62,6 +62,7 @@ threading.Thread(target=run_flask, daemon=True).start()
 threading.Thread(target=self_ping, daemon=True).start()
 
 
+
 # ==========================================
 # Discord Bot
 # ==========================================
@@ -86,6 +87,9 @@ class MainBot(commands.Bot):
         except Exception as e:
             print(f"同期エラー: {e}")
 
+    async def on_ready(self):
+        print(f"ログインしました: {self.user.name} (ID: {self.user.id})")
+
     async def on_command_error(self, ctx: commands.Context, error: Exception):
         # 存在しないコマンドや権限不足では何も返さない
         if isinstance(error, (commands.CommandNotFound, commands.CheckFailure)):
@@ -96,31 +100,51 @@ class MainBot(commands.Bot):
         print(f"コマンドエラー: {error}")
 
 
-# help_command=None で !help を無効化
-bot = MainBot(command_prefix="!", intents=intents, help_command=None)
-
-
-@bot.event
-async def on_ready():
-    print(f"ログインしました: {bot.user.name} (ID: {bot.user.id})")
-
-
-DISCORD_TOKEN = os.getenv("DISCORD_TOKEN") or os.getenv("DISCORD_BOT_TOKEN")
+DISCORD_TOKEN = (os.getenv("DISCORD_TOKEN") or os.getenv("DISCORD_BOT_TOKEN") or "").strip()
 
 
 def run_bot_forever():
-    """Discord API の一時的な通信エラーでプロセスが落ちないよう、再試行する"""
-    retry_wait = 10
-    max_retry_wait = 300
+    """
+    bot.run() は1つの Bot オブジェクトにつき1回しか使えない(終了時に通信セッションを閉じる)。
+    そのため、再試行のたびに新しい Bot を作る。
+    """
+    import traceback
+
+    discord.utils.setup_logging()  # ログ設定は1回だけ(再試行のたびに増えないように)
+    retry_wait = 15
+    max_retry_wait = 600
+    attempt = 0
+
     while True:
+        attempt += 1
+        bot = MainBot(command_prefix="!", intents=intents, help_command=None)
         try:
-            bot.run(DISCORD_TOKEN)
-            break
-        except Exception as e:
-            import traceback
-            print(f"bot.run() が例外で終了しました: {e}")
+            bot.run(DISCORD_TOKEN, log_handler=None)
+            print("Bot が正常終了しました。")
+            return
+        except discord.LoginFailure:
+            print("【致命的】トークンが無効です。Render の環境変数 DISCORD_TOKEN を確認してください。")
+            print("(Developer Portal > Bot > Reset Token で再発行した値を貼り直す)")
+            return
+        except discord.PrivilegedIntentsRequired:
+            print("【致命的】特権インテントが無効です。Developer Portal > Bot で")
+            print("'SERVER MEMBERS INTENT' と 'MESSAGE CONTENT INTENT' を ON にして保存してください。")
+            return
+        except discord.HTTPException as e:
+            print(f"[{attempt}回目] HTTPエラー: status={e.status} {type(e).__name__}: {e}")
             traceback.print_exc()
-            print(f"{retry_wait}秒後に再接続を試みます...")
+            if e.status == 429:
+                # Render の共有IPがDiscord側でレート制限/ブロックされている状態。短い間隔で再試行すると悪化する
+                wait = 900
+                print("429(レート制限/IPブロック)です。15分待ってから再試行します。")
+            else:
+                wait = retry_wait
+                retry_wait = min(retry_wait * 2, max_retry_wait)
+            time.sleep(wait)
+        except Exception as e:
+            print(f"[{attempt}回目] 起動に失敗: {type(e).__name__}: {e}")
+            traceback.print_exc()
+            print(f"{retry_wait}秒後に再試行します...")
             time.sleep(retry_wait)
             retry_wait = min(retry_wait * 2, max_retry_wait)
 

@@ -113,6 +113,7 @@ def run_bot_forever():
     discord.utils.setup_logging()  # ログ設定は1回だけ(再試行のたびに増えないように)
     retry_wait = 15
     max_retry_wait = 600
+    block_wait = 900  # 429 のときの待ち時間(失敗するたびに延ばす。最大2時間)
     attempt = 0
 
     while True:
@@ -135,8 +136,9 @@ def run_bot_forever():
             traceback.print_exc()
             if e.status == 429:
                 # Render の共有IPがDiscord側でレート制限/ブロックされている状態。短い間隔で再試行すると悪化する
-                wait = 900
-                print("429(レート制限/IPブロック)です。15分待ってから再試行します。")
+                wait = block_wait
+                block_wait = min(block_wait * 2, 7200)
+                print(f"429(レート制限/IPブロック)です。{wait // 60}分待ってから再試行します。")
             else:
                 wait = retry_wait
                 retry_wait = min(retry_wait * 2, max_retry_wait)

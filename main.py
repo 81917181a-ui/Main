@@ -105,50 +105,36 @@ DISCORD_TOKEN = (os.getenv("DISCORD_TOKEN") or os.getenv("DISCORD_BOT_TOKEN") or
 
 def run_bot_forever():
     """
-    bot.run() は1つの Bot オブジェクトにつき1回しか使えない(終了時に通信セッションを閉じる)。
-    そのため、再試行のたびに新しい Bot を作る。
+    ログインは起動時に1回だけ試す。失敗しても再試行しない(429の悪化を防ぐ)。
+    失敗後もプロセスは終了させず待機する(終了すると Render が自動再起動して、再びログインを叩くため)。
+    やり直すときは Render で手動デプロイ/再起動する。
+    ※ 接続後の切断・再接続は discord.py が内部で自動的に行う。
     """
     import traceback
 
-    discord.utils.setup_logging()  # ログ設定は1回だけ(再試行のたびに増えないように)
-    retry_wait = 15
-    max_retry_wait = 600
-    block_wait = 900  # 429 のときの待ち時間(失敗するたびに延ばす。最大2時間)
-    attempt = 0
+    discord.utils.setup_logging()
+    bot = MainBot(command_prefix="!", intents=intents, help_command=None)
+    try:
+        bot.run(DISCORD_TOKEN, log_handler=None)
+        print("Bot が終了しました。")
+    except discord.LoginFailure:
+        print("【失敗】トークンが無効です。環境変数 DISCORD_TOKEN を確認してください。")
+    except discord.PrivilegedIntentsRequired:
+        print("【失敗】特権インテントが無効です。Developer Portal > Bot で")
+        print("'SERVER MEMBERS INTENT' と 'MESSAGE CONTENT INTENT' を ON にしてください。")
+    except discord.HTTPException as e:
+        print(f"【失敗】HTTPエラー status={e.status}: {e}")
+        if e.status == 429:
+            print("429: Discord 側にIPが制限されています。自動再試行はしません。")
+            print("時間を置くかIPを変えてから、手動で再デプロイしてください。")
+        traceback.print_exc()
+    except Exception as e:
+        print(f"【失敗】起動に失敗: {type(e).__name__}: {e}")
+        traceback.print_exc()
 
+    print("ログインの再試行は行いません。このまま待機します。")
     while True:
-        attempt += 1
-        bot = MainBot(command_prefix="!", intents=intents, help_command=None)
-        try:
-            bot.run(DISCORD_TOKEN, log_handler=None)
-            print("Bot が正常終了しました。")
-            return
-        except discord.LoginFailure:
-            print("【致命的】トークンが無効です。Render の環境変数 DISCORD_TOKEN を確認してください。")
-            print("(Developer Portal > Bot > Reset Token で再発行した値を貼り直す)")
-            return
-        except discord.PrivilegedIntentsRequired:
-            print("【致命的】特権インテントが無効です。Developer Portal > Bot で")
-            print("'SERVER MEMBERS INTENT' と 'MESSAGE CONTENT INTENT' を ON にして保存してください。")
-            return
-        except discord.HTTPException as e:
-            print(f"[{attempt}回目] HTTPエラー: status={e.status} {type(e).__name__}: {e}")
-            traceback.print_exc()
-            if e.status == 429:
-                # Render の共有IPがDiscord側でレート制限/ブロックされている状態。短い間隔で再試行すると悪化する
-                wait = block_wait
-                block_wait = min(block_wait * 2, 7200)
-                print(f"429(レート制限/IPブロック)です。{wait // 60}分待ってから再試行します。")
-            else:
-                wait = retry_wait
-                retry_wait = min(retry_wait * 2, max_retry_wait)
-            time.sleep(wait)
-        except Exception as e:
-            print(f"[{attempt}回目] 起動に失敗: {type(e).__name__}: {e}")
-            traceback.print_exc()
-            print(f"{retry_wait}秒後に再試行します...")
-            time.sleep(retry_wait)
-            retry_wait = min(retry_wait * 2, max_retry_wait)
+        time.sleep(3600)
 
 
 if __name__ == "__main__":
